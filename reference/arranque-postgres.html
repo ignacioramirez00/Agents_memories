@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arranque con Postgres</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<article class="compact">
+<nav class="crumbs"><a href="../lessons/0002-arranque-y-pool.html">Lección 2</a><a href="glossary.html">Glosario</a><a href="langgraph-cheatsheet.html">Cheatsheet StateGraph</a></nav>
+<p class="meta">Referencia · langgraph-checkpoint-postgres 3.2.1 · psycopg 3.3.9 · psycopg-pool 3.3.3</p>
+<h1>Arranque con Postgres</h1>
+<p class="subtitle">Secuencia, configuración del pool y mapa de tablas. Pensada para imprimir en una página.</p>
+
+<div class="cols-2 wide">
+<div>
+<h2>Secuencia (tu repo)</h2>
+<ol class="lifecycle">
+  <li><span class="tag">import</span> <code>load_dotenv</code> + <code>Settings</code> leen <code>DATABASE_URL</code>, <code>OPENAI_API_KEY</code><span class="where">src/config.py:6-14</span></li>
+  <li><span class="tag">import</span> <code>ConnectionPool(open=False)</code>, <code>PostgresSaver(pool)</code>, <code>PostgresStore(pool)</code>: sin conexiones<span class="where">src/memory.py:16-24</span></li>
+  <li class="key"><span class="tag">arranque</span> <code>pool.open(wait=True, timeout=5)</code>: espera <code>min_size</code> conexiones<span class="where">src/memory.py:30</span></li>
+  <li class="key"><span class="tag">arranque</span> <code>checkpointer.setup()</code>, <code>store.setup()</code>: migraciones idempotentes<span class="where">src/memory.py:31-32</span></li>
+  <li><span class="tag">arranque</span> <code>builder.compile(checkpointer=..., store=...)</code>: sin I/O<span class="where">src/graph/builder.py:23</span></li>
+  <li class="missing"><span class="tag">falta</span> <code>graph.invoke(entrada, {"configurable": {"thread_id": ...}})</code>: escribe filas<span class="where">main.py:22-26</span></li>
+  <li><span class="tag">cierre</span> <code>pool.close()</code> en <code>finally</code>; un pool cerrado no se reabre<span class="where">src/memory.py:70-72</span></li>
+</ol>
+</div>
+
+<div>
+<h2>Pool sync (script, Streamlit)</h2>
+<pre><code><span class="k">from</span> psycopg.rows <span class="k">import</span> dict_row
+<span class="k">from</span> psycopg_pool <span class="k">import</span> ConnectionPool
+
+pool = ConnectionPool(
+    conninfo=DATABASE_URL,
+    min_size=2, max_size=10,     <span class="c"># default min 4</span>
+    kwargs={<span class="c">"autocommit"</span>: True,
+            <span class="c">"row_factory"</span>: dict_row,
+            <span class="c">"prepare_threshold"</span>: 0},
+    open=False,
+    check=ConnectionPool.check_connection,
+)
+pool.open(wait=True, timeout=10)  <span class="c"># falla -> PoolTimeout</span>
+...
+pool.close()                      <span class="c"># una vez por proceso</span></code></pre>
+
+<h2>Pool async (FastAPI)</h2>
+<pre><code><span class="k">from</span> psycopg_pool <span class="k">import</span> AsyncConnectionPool
+<span class="k">from</span> langgraph.checkpoint.postgres.aio <span class="k">import</span> AsyncPostgresSaver
+<span class="k">from</span> langgraph.store.postgres.aio <span class="k">import</span> AsyncPostgresStore
+
+<span class="k">await</span> pool.open()            <span class="c"># antes del yield</span>
+<span class="k">await</span> checkpointer.setup()
+<span class="k">await</span> pool.close()           <span class="c"># después del yield</span></code></pre>
+</div>
+</div>
+
+<h2>kwargs de conexión</h2>
+<table>
+<tr><th>kwarg</th><th>Por qué</th></tr>
+<tr><td><code>autocommit=True</code></td><td><code>setup()</code> persiste tablas; <code>CREATE INDEX CONCURRENTLY</code> no corre dentro de una transacción.</td></tr>
+<tr><td><code>row_factory=dict_row</code></td><td>La librería lee filas como dict (<code>row["v"]</code>).</td></tr>
+<tr><td><code>prepare_threshold=0</code></td><td>Prepara desde la 1.ª ejecución. Desactivar = <code>None</code> (PgBouncer en modo transacción).</td></tr>
+</table>
+
+<h2>Mapa de tablas</h2>
+<table>
+<tr><th>Tabla</th><th>Creada por</th><th>Guarda</th><th>Se escribe</th></tr>
+<tr><td><code>checkpoint_migrations</code></td><td>saver.setup()</td><td>versiones aplicadas (0-9)</td><td>setup</td></tr>
+<tr><td><code>checkpoints</code></td><td>saver.setup()</td><td>1 fila por checkpoint: ids, padre, JSONB, metadata; primitivos inline</td><td>cada paso (<code>put</code>)</td></tr>
+<tr><td><code>checkpoint_blobs</code></td><td>saver.setup()</td><td>valores de canal serializados por <code>(thread_id, channel, version)</code></td><td>si cambia la versión</td></tr>
+<tr><td><code>checkpoint_writes</code></td><td>saver.setup()</td><td>escrituras pendientes por tarea/nodo</td><td>fin de cada nodo (<code>put_writes</code>)</td></tr>
+<tr><td><code>store_migrations</code></td><td>store.setup()</td><td>versiones aplicadas (0-3)</td><td>setup</td></tr>
+<tr><td><code>store</code></td><td>store.setup()</td><td><code>prefix</code> (namespace con puntos), <code>key</code>, <code>value</code> JSONB, TTL</td><td><code>store.put</code></td></tr>
+<tr><td><code>vector_migrations</code>, <code>store_vectors</code></td><td>store.setup() <em>con</em> <code>index=</code></td><td>embeddings pgvector por campo</td><td><code>store.put</code> indexado</td></tr>
+</table>
+
+<h2>Checklist</h2>
+<div class="cols-2 wide">
+<ul class="checklist">
+  <li><code>setup()</code> al desplegar o al arrancar (idempotente)</li>
+  <li><code>max_size</code> × procesos &lt; <code>max_connections</code> (100)</li>
+  <li>Fallar rápido si el pool no abre</li>
+  <li>Un pool por proceso; cerrarlo una vez</li>
+</ul>
+<ul class="checklist">
+  <li><code>thread_id</code> = una investigación (<code>user:ticker:fecha</code>)</li>
+  <li>Limpieza: <code>delete_thread</code> / <code>prune(..., "keep_latest")</code></li>
+  <li><code>.env</code> en <code>.gitignore</code>, nunca en logs</li>
+  <li>Semántica: <code>PostgresStore(pool, index={...})</code> + pgvector</li>
+</ul>
+</div>
+
+<p>Fuentes: <a href="https://www.psycopg.org/psycopg3/docs/advanced/pool.html">psycopg: Connection pools</a> · <a href="https://www.psycopg.org/psycopg3/docs/advanced/prepare.html">psycopg: prepared statements</a> · <a href="https://github.com/langchain-ai/langgraph/blob/main/libs/checkpoint-postgres/README.md">README checkpoint-postgres</a> · <a href="https://docs.langchain.com/oss/python/langgraph/add-memory">docs add-memory</a>.</p>
+</article>
+</body>
+</html>

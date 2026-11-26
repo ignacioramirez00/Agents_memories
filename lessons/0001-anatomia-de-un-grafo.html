@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Anatomía de un grafo</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<article>
+<nav class="crumbs"><a href="../reference/glossary.html">Glosario</a><a href="../reference/langgraph-cheatsheet.html">Cheatsheet</a><a href="0002-arranque-y-pool.html">Lección 2 →</a></nav>
+<p class="meta">Lección 1 · ~10 minutos</p>
+<h1>Anatomía de un grafo</h1>
+<p class="subtitle">Estado, nodos, aristas, <code>compile</code> e <code>invoke</code>, como un mini pipeline de tesis de inversión.</p>
+
+<div class="win"><strong>Tu victoria de hoy:</strong> leer y escribir un <code>StateGraph</code> de 3 nodos y <em>predecir</em> el estado final, incluido lo que cambia un reducer como <code>operator.add</code> o <code>add_messages</code>.</div>
+
+<p>Tu <code>src/graph/builder.py</code> ya tiene un grafo de un nodo con <code>add_messages</code>, compilado con <code>PostgresSaver</code> y <code>PostgresStore</code>. Antes de meterle memoria conviene tener un modelo mental exacto de cómo viaja el estado entre nodos: es lo que el checkpointer va a guardar en cada paso.<span class="sidenote">El checkpointer guarda una instantánea del estado del grafo en cada paso (<a href="https://docs.langchain.com/oss/python/langgraph/persistence">docs: persistence</a>). Si no sabés cómo se forma ese estado, no sabés qué estás persistiendo.</span></p>
+
+<h2>Las cuatro piezas</h2>
+<ol>
+  <li><strong>Estado</strong> (<code>State</code>): un <code>TypedDict</code> (o dataclass, o Pydantic) con las claves compartidas (<a href="https://docs.langchain.com/oss/python/langgraph/graph-api#state">docs</a>).</li>
+  <li><strong>Nodos</strong>: funciones que reciben el estado y <em>devuelven una actualización parcial</em>, solo las claves que cambian. LangGraph aplica cada actualización mediante el reducer de esa clave (<a href="https://docs.langchain.com/oss/python/langgraph/graph-api#nodes">docs</a>).</li>
+  <li><strong>Aristas</strong>: <code>add_edge(a, b)</code> fija el orden. <code>START</code> es la entrada virtual; <code>END</code> marca dónde termina el camino (<a href="https://docs.langchain.com/oss/python/langgraph/graph-api#normal-edges">docs</a>).</li>
+  <li><strong>Compilar</strong>: <code>builder.compile()</code> valida la estructura y devuelve el objeto ejecutable. Hay que compilar antes de <code>invoke</code> o <code>stream</code> (<a href="https://docs.langchain.com/oss/python/langgraph/graph-api#compiling-your-graph">docs</a>).</li>
+</ol>
+
+<h2>La regla clave: los reducers</h2>
+<p>Un reducer decide cómo se fusiona lo que devuelve un nodo con el valor actual (<a href="https://docs.langchain.com/oss/python/langgraph/graph-api#reducers">docs</a>):</p>
+<ul>
+  <li><strong>Sin reducer</strong>, el valor nuevo <em>sobrescribe</em> al anterior (<a href="https://docs.langchain.com/oss/python/langgraph/graph-api#default-reducer">reducer por defecto</a>).</li>
+  <li><strong><code>Annotated[list[str], operator.add]</code></strong> <em>concatena</em>: <code>["hi"]</code> + <code>["bye"]</code> → <code>["hi", "bye"]</code>.</li>
+  <li><strong><code>add_messages</code></strong> (el que usás en <code>ResearchState</code>) agrega mensajes nuevos y <em>reemplaza</em> los que tienen el mismo ID (<a href="https://docs.langchain.com/oss/python/langgraph/graph-api#working-with-messages-in-graph-state">docs</a>).</li>
+  <li>Una clave que el nodo <em>no devuelve</em> queda intacta.</li>
+</ul>
+
+<h2>El pipeline</h2>
+<div class="flow">START → buscar_noticias → analizar → redactar_tesis → END</div>
+<p>Los nodos son stubs sin LLM, así corre sin API keys.<span class="sidenote">En tu agente real, <code>buscar_noticias</code> llamaría al portal de noticias y <code>analizar</code> combinaría fundamentos y técnico con el LLM. La estructura del grafo no cambia.</span> Pegalo en un archivo (por ejemplo, <code>scratch_l1.py</code>) y ejecutalo con <code>uv run python scratch_l1.py</code>.</p>
+
+<pre><code><span class="k">import</span> operator
+<span class="k">from</span> typing <span class="k">import</span> Annotated
+<span class="k">from</span> typing_extensions <span class="k">import</span> TypedDict
+<span class="k">from</span> langgraph.graph <span class="k">import</span> StateGraph, START, END
+
+
+<span class="k">class</span> TesisState(TypedDict):
+    ticker: str                                   <span class="c"># sin reducer -> se sobrescribe</span>
+    noticias: Annotated[list[str], operator.add]  <span class="c"># con reducer -> se acumula</span>
+    senal: str
+    tesis: str
+
+
+<span class="k">def</span> buscar_noticias(state: TesisState) -&gt; dict:
+    <span class="c"># Stub: aquí iría el portal de noticias</span>
+    <span class="k">return</span> {"noticias": [f"{state['ticker']} supera estimaciones de ingresos"]}
+
+
+<span class="k">def</span> analizar(state: TesisState) -&gt; dict:
+    <span class="c"># Stub: aquí iría tu análisis fundamental + técnico</span>
+    positivas = sum("supera" <span class="k">in</span> n <span class="k">for</span> n <span class="k">in</span> state["noticias"])
+    <span class="k">return</span> {"senal": "alcista" <span class="k">if</span> positivas <span class="k">else</span> "neutral"}
+
+
+<span class="k">def</span> redactar_tesis(state: TesisState) -&gt; dict:
+    <span class="k">return</span> {"tesis": f"{state['ticker']}: sesgo {state['senal']} "
+                     f"({len(state['noticias'])} noticias)"}
+
+
+builder = StateGraph(TesisState)
+builder.add_node("buscar_noticias", buscar_noticias)
+builder.add_node("analizar", analizar)
+builder.add_node("redactar_tesis", redactar_tesis)
+builder.add_edge(START, "buscar_noticias")
+builder.add_edge("buscar_noticias", "analizar")
+builder.add_edge("analizar", "redactar_tesis")
+builder.add_edge("redactar_tesis", END)
+graph = builder.compile()
+
+resultado = graph.invoke({"ticker": "AAPL", "noticias": ["Apple presenta nuevo iPhone"]})
+print(resultado)</code></pre>
+
+<div class="callout">
+<p><strong>Antes de ejecutarlo, predecí</strong> qué imprime. Escribilo en un papel. Después hacé el quiz y recién ahí corré el código para comprobar.<span class="sidenote">Predecir antes de mirar es práctica de recuperación: cuesta más, pero es lo que fija el aprendizaje a largo plazo.</span></p>
+</div>
+
+<h2>Práctica: predecí el estado</h2>
+<p>Todas las preguntas se refieren al código de arriba salvo que digan otra cosa.</p>
+
+<div class="quiz">
+  <div class="quiz-q" data-correct="1" data-explain="<code>noticias</code> tiene <code>operator.add</code>, así que la lista que devuelve <code>buscar_noticias</code> se <em>concatena</em> después de la inicial: <code>['Apple presenta nuevo iPhone', 'AAPL supera estimaciones de ingresos']</code>. Por eso la tesis dice «2 noticias». (<a href='https://docs.langchain.com/oss/python/langgraph/graph-api#custom-reducers'>docs</a>)">
+    <p class="quiz-prompt">Con la entrada del ejemplo, ¿qué contiene <code>noticias</code> en el estado final?</p>
+    <ol class="quiz-options">
+      <li>Solo la noticia del stub</li>
+      <li>Ambas noticias, la inicial primero</li>
+      <li>Ambas noticias, el stub primero</li>
+      <li>Solo la noticia inicial original</li>
+    </ol>
+  </div>
+
+  <div class="quiz-q" data-correct="2" data-explain="Sin <code>Annotated</code> la clave usa el reducer por defecto, que <em>sobrescribe</em>: queda <code>['AAPL supera estimaciones de ingresos']</code> y la noticia inicial se pierde sin error. Es un bug silencioso típico. (<a href='https://docs.langchain.com/oss/python/langgraph/graph-api#default-reducer'>docs</a>)">
+    <p class="quiz-prompt">Cambiás la declaración a <code>noticias: list[str]</code> (sin <code>Annotated</code>) y repetís la misma entrada. ¿Qué queda en <code>noticias</code>?</p>
+    <ol class="quiz-options">
+      <li>Ambas noticias, la inicial primero</li>
+      <li>Una lista vacía sin elementos</li>
+      <li>Solo la noticia del stub</li>
+      <li>Un error de tipo inmediato</li>
+    </ol>
+  </div>
+
+  <div class="quiz-q" data-correct="3" data-explain="Los nodos devuelven <em>actualizaciones parciales</em>: solo se aplican las claves presentes en el dict. <code>ticker</code> no aparece en lo que devuelve <code>analizar</code>, así que sigue valiendo <code>'AAPL'</code>. (<a href='https://docs.langchain.com/oss/python/langgraph/graph-api#state'>docs</a>)">
+    <p class="quiz-prompt"><code>analizar</code> devuelve solo <code>{"senal": ...}</code>. ¿Qué le pasa a <code>ticker</code> después de ese nodo?</p>
+    <ol class="quiz-options">
+      <li>ticker se borra del estado</li>
+      <li>ticker pasa a valer None</li>
+      <li>ticker se duplica en lista</li>
+      <li>ticker conserva su valor previo</li>
+    </ol>
+  </div>
+
+  <div class="quiz-q" data-correct="0" data-explain="<code>add_messages</code> agrega mensajes nuevos pero <em>reemplaza</em> los que comparten ID. Resultado: un solo mensaje, <code>id='t1'</code>, contenido <code>'v2'</code>. Con <code>operator.add</code> tendrías dos. (<a href='https://docs.langchain.com/oss/python/langgraph/graph-api#working-with-messages-in-graph-state'>docs</a>)">
+    <p class="quiz-prompt">En tu <code>ResearchState</code>, <code>messages</code> usa <code>add_messages</code>. El estado tiene <code>AIMessage("v1", id="t1")</code> y un nodo devuelve <code>{"messages": [AIMessage("v2", id="t1")]}</code>. ¿Qué queda?</p>
+    <ol class="quiz-options">
+      <li>Un mensaje con contenido v2</li>
+      <li>Dos mensajes: v1 y v2</li>
+      <li>Un mensaje con contenido v1</li>
+      <li>Error por identificador repetido ahora</li>
+    </ol>
+  </div>
+
+  <div class="quiz-q" data-correct="1" data-explain="<code>StateGraph</code> es solo el <em>builder</em>: no tiene <code>invoke</code> (en langgraph 1.2.22 lanza <code>AttributeError</code>). Hay que compilar primero; <code>compile()</code> devuelve el grafo ejecutable. (<a href='https://docs.langchain.com/oss/python/langgraph/graph-api#compiling-your-graph'>docs</a>)">
+    <p class="quiz-prompt">¿Qué pasa si llamás <code>builder.invoke({...})</code> sin haber llamado a <code>compile()</code>?</p>
+    <ol class="quiz-options">
+      <li>Se compila automáticamente y ejecuta</li>
+      <li>Falla: no existe método invoke</li>
+      <li>Ejecuta sin checkpointer ni store</li>
+      <li>Devuelve el estado inicial intacto</li>
+    </ol>
+  </div>
+</div>
+
+<p>Ahora sí: ejecutá el código. Deberías ver:</p>
+<pre><code>{'ticker': 'AAPL', 'noticias': ['Apple presenta nuevo iPhone', 'AAPL supera estimaciones de ingresos'], 'senal': 'alcista', 'tesis': 'AAPL: sesgo alcista (2 noticias)'}</code></pre>
+<p><strong>Mini reto (2 min):</strong> quitá <code>Annotated</code> de <code>noticias</code>, corré de nuevo y confirmá tu respuesta a la pregunta 2. ¿Qué número aparece ahora en la tesis?</p>
+
+<hr>
+
+<h2>Fuente recomendada</h2>
+<p><a href="https://academy.langchain.com/courses/intro-to-langgraph"><strong>LangChain Academy — Foundation: Introduction to LangGraph</strong></a> (gratis). Mirá el Módulo 1 (estado, nodos, aristas, grafos simples): cubre esta lección en video y prepara la siguiente. Para la sintaxis exacta, la referencia es la <a href="https://docs.langchain.com/oss/python/langgraph/graph-api">Graph API overview</a>.</p>
+
+<h2>Hacia dónde vamos</h2>
+<ol class="roadmap">
+  <li class="now">Anatomía de un grafo: estado, nodos, aristas, reducers (hoy)</li>
+  <li><a href="0002-arranque-y-pool.html">Arranque, pool y tablas de Postgres</a></li>
+  <li>Checkpointer y threads: memoria a corto plazo, retomar la tesis de AAPL por <code>thread_id</code></li>
+  <li>Store: memoria a largo plazo, criterios del inversor compartidos entre investigaciones</li>
+  <li>Búsqueda semántica (vectorial) en el Store: recuperar tesis y notas pasadas por significado</li>
+  <li>Tools y aristas condicionales (ReAct): enrutar entre noticias, fundamentos y técnico</li>
+  <li>El agente de tesis de inversión completo, en tu repo con Postgres</li>
+</ol>
+
+<div class="callout">
+<p><strong>¿Algo no cerró?</strong> Preguntame lo que quieras en Claude Code: soy tu profesor en este workspace. Por ejemplo: «¿por qué <code>ResearchState</code> usa <code>total=False</code>?» o «¿cómo se vería esto con un nodo que llama a OpenAI?».</p>
+</div>
+
+<p><strong>Siguiente:</strong> <a href="0002-arranque-y-pool.html">Lección 2 — Cómo arranca tu agente (pool, migraciones y tablas)</a> →</p>
+
+<footer>Referencias: <a href="../reference/glossary.html">glosario</a> · <a href="../reference/langgraph-cheatsheet.html">cheatsheet de StateGraph</a>. Código verificado con langgraph 1.2.22.</footer>
+</article>
+<script src="../assets/quiz.js"></script>
+</body>
+</html>

@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glosario LangGraph</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<article>
+<nav class="crumbs"><a href="../lessons/0001-anatomia-de-un-grafo.html">Lección 1</a><a href="../lessons/0002-arranque-y-pool.html">Lección 2</a><a href="langgraph-cheatsheet.html">Cheatsheet</a><a href="arranque-postgres.html">Arranque con Postgres</a></nav>
+<p class="meta">Referencia</p>
+<h1>Glosario de LangGraph</h1>
+<p class="subtitle">El vocabulario canónico de este curso. Término en español, nombre de API en inglés al lado.</p>
+<p>Fuente de las definiciones: <a href="https://docs.langchain.com/oss/python/langgraph/graph-api">Graph API overview</a> y <a href="https://docs.langchain.com/oss/python/langgraph/persistence">Persistence</a> (docs oficiales). Los términos marcados <span class="tag">próximamente</span> se presentan aquí para orientarte; se enseñan en lecciones futuras.</p>
+
+<h2>Estructura del grafo</h2>
+<dl class="glossary">
+  <dt>Estado <code>State</code></dt>
+  <dd>El esquema (un <code>TypedDict</code>, dataclass o modelo Pydantic) con los datos compartidos que viajan por el grafo; cada clave es un canal con su propio reducer.<br><span class="avoid">Evitar: contexto, memoria (la memoria es otra cosa: ver checkpointer y Store).</span></dd>
+
+  <dt>Nodo <code>node</code> · <code>add_node</code></dt>
+  <dd>Una función que recibe el estado y devuelve una <em>actualización parcial</em>: un dict solo con las claves que cambia.<br><span class="avoid">Evitar: paso, step, agente (un agente suele ser un grafo entero).</span></dd>
+
+  <dt>Arista <code>edge</code> · <code>add_edge</code></dt>
+  <dd>Conexión fija que dice qué nodo se ejecuta después de otro. <code>START</code> es el punto de entrada virtual; <code>END</code> marca dónde termina un camino.<br><span class="avoid">Evitar: transición, link.</span></dd>
+
+  <dt>Arista condicional <code>conditional edge</code> · <code>add_conditional_edges</code> <span class="tag">próximamente</span></dt>
+  <dd>Arista cuyo destino lo decide una función de enrutamiento leyendo el estado en tiempo de ejecución (por ejemplo, ir a «noticias» o a «técnico» según la consulta).<br><span class="avoid">Evitar: if del grafo, router (el router es la función, no la arista).</span></dd>
+
+  <dt>Reducer <code>reducer</code></dt>
+  <dd>Función binaria <code>(valor_actual, actualización) → nuevo_valor</code> que decide cómo se fusiona la actualización de un nodo en una clave del estado. Por defecto sobrescribe; con <code>Annotated[list, operator.add]</code> concatena; <code>add_messages</code> agrega mensajes y reemplaza los que tienen el mismo ID.<br><span class="avoid">Evitar: merger, combinador.</span></dd>
+
+  <dt>Grafo compilado <code>CompiledStateGraph</code> · <code>.compile()</code></dt>
+  <dd>El objeto ejecutable que devuelve <code>builder.compile()</code>; valida la estructura y recibe opciones como checkpointer y store. Solo este tiene <code>invoke</code>/<code>stream</code>.<br><span class="avoid">Evitar: «el grafo» a secas cuando importa distinguirlo del builder.</span></dd>
+</dl>
+
+<h2>Memoria</h2>
+<dl class="glossary">
+  <dt>Checkpointer <code>InMemorySaver</code> · <code>PostgresSaver</code> <span class="tag">próximamente</span></dt>
+  <dd>Componente que guarda una instantánea (checkpoint) del estado tras cada paso, por thread. Es la <em>memoria a corto plazo</em>.<br><span class="avoid">Evitar: caché, historial.</span></dd>
+
+  <dt>Thread <code>thread_id</code> <span class="tag">próximamente</span></dt>
+  <dd>Identificador de una conversación o investigación; se pasa como <code>{"configurable": {"thread_id": "..."}}</code> y agrupa sus checkpoints.<br><span class="avoid">Evitar: sesión, hilo de ejecución (no es un hilo del sistema operativo).</span></dd>
+
+  <dt>Store <code>InMemoryStore</code> · <code>PostgresStore</code> <span class="tag">próximamente</span></dt>
+  <dd>Almacén clave-valor organizado por <em>namespaces</em> que se comparte entre threads; es la <em>memoria a largo plazo</em> y puede indexarse para búsqueda semántica.<br><span class="avoid">Evitar: base vectorial (puede serlo, pero es más general).</span></dd>
+</dl>
+
+<h2>Postgres y arranque</h2>
+<dl class="glossary">
+  <dt>Pool de conexiones <code>ConnectionPool</code> · <code>AsyncConnectionPool</code></dt>
+  <dd>Conjunto de conexiones abiertas (entre <code>min_size</code> y <code>max_size</code>) que se prestan y devuelven en vez de abrir una nueva por operación. Se abre al arrancar (<code>open()</code>) y se cierra al apagar (<code>close()</code>); un pool cerrado no se puede reabrir (<a href="https://www.psycopg.org/psycopg3/docs/advanced/pool.html">psycopg</a>).<br><span class="avoid">Evitar: «la conexión» cuando hablás del pool.</span></dd>
+
+  <dt>Ciclo de vida <code>lifespan</code></dt>
+  <dd>Context manager que envuelve la ejecución de la app con el arranque (abrir pool, <code>setup()</code>) y el cierre (cerrar pool en <code>finally</code>). En tu repo: <code>src/memory.py</code>.<br><span class="avoid">Evitar: init/teardown sueltos sin <code>finally</code>.</span></dd>
+
+  <dt>Migración <code>setup()</code> · <code>*_migrations</code></dt>
+  <dd>Cada sentencia SQL de las listas <code>MIGRATIONS</code> de la librería. <code>setup()</code> lee la última versión aplicada en <code>checkpoint_migrations</code> o <code>store_migrations</code> y ejecuta solo las que faltan: por eso es idempotente.<br><span class="avoid">Evitar: «crear las tablas» a secas (también agrega índices y columnas).</span></dd>
+
+  <dt>Tabla de checkpoints <code>checkpoints</code></dt>
+  <dd>Una fila por checkpoint: <code>thread_id</code>, <code>checkpoint_id</code>, padre, el checkpoint en JSONB (con los valores primitivos inline) y la metadata.</dd>
+
+  <dt>Blobs de canal <code>checkpoint_blobs</code></dt>
+  <dd>Valores no primitivos de cada canal del estado (p. ej. <code>messages</code>) serializados en binario, con clave <code>(thread_id, checkpoint_ns, channel, version)</code>. Solo se escribe una versión nueva cuando el canal cambia.</dd>
+
+  <dt>Escrituras pendientes <code>checkpoint_writes</code> · <code>put_writes</code></dt>
+  <dd>Lo que devolvió cada nodo (tarea) dentro de un paso, guardado antes de cerrar el checkpoint; permite reanudar un paso sin repetir los nodos que ya terminaron.</dd>
+
+  <dt>Sentencia preparada <code>prepare_threshold</code></dt>
+  <dd>Consulta que el servidor analiza una vez y reutiliza. <code>prepare_threshold=0</code> prepara desde la primera ejecución; <code>None</code> las desactiva, necesario con PgBouncer en modo transacción (<a href="https://www.psycopg.org/psycopg3/docs/advanced/prepare.html">psycopg</a>).<br><span class="avoid">Evitar: pensar que 0 «desactiva».</span></dd>
+
+  <dt>Índice vectorial del Store <code>index=</code> · <code>store_vectors</code> <span class="tag">próximamente</span></dt>
+  <dd>Configuración de <code>PostgresStore</code> (<code>dims</code>, <code>embed</code>, <code>fields</code>) que activa la búsqueda semántica: <code>setup()</code> crea la extensión pgvector y las tablas <code>vector_migrations</code> y <code>store_vectors</code>. Sin ella, esas tablas no existen.</dd>
+
+  <dt>Namespace <code>namespace</code> <span class="tag">próximamente</span></dt>
+  <dd>Tupla que organiza el Store, como <code>("usuarios", user_id, "criterios")</code>; en Postgres se guarda unida con puntos en la columna <code>prefix</code>.<br><span class="avoid">Evitar: carpeta, colección.</span></dd>
+</dl>
+</article>
+</body>
+</html>

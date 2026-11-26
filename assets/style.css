@@ -1,0 +1,180 @@
+/* Estilo compartido del curso — inspirado en Tufte.
+   Uso: <link rel="stylesheet" href="../assets/style.css">
+   Componentes: .sidenote, .callout, .callout.warn, .win, .roadmap, .meta, table, pre/code, .quiz (ver quiz.js),
+   .lifecycle (secuencia numerada), .checklist, .cols-2, .compact (impresión en una página) */
+
+@import url("https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&family=JetBrains+Mono:wght@400;600&display=swap");
+
+:root {
+  --bg: #fffff8;
+  --fg: #1d1d1b;
+  --muted: #5a5952;
+  --rule: #d9d6c8;
+  --accent: #a6261c;
+  --link: #8a2219;
+  --code-bg: #f4f1e6;
+  --callout-bg: #f3efe0;
+  --warn-bg: #fbeee0;
+  --ok: #2e6b3a;
+  --ok-bg: #e5f1e3;
+  --bad: #9b2b20;
+  --bad-bg: #f8e3df;
+  --serif: "Source Serif 4", "Iowan Old Style", Palatino, Georgia, serif;
+  --mono: "JetBrains Mono", Consolas, "SFMono-Regular", monospace;
+  --measure: 36rem;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #1b1a17; --fg: #e8e5da; --muted: #a39f92; --rule: #3a382f;
+    --accent: #e0806f; --link: #f0a090; --code-bg: #25241f; --callout-bg: #26241d;
+    --warn-bg: #2e241b; --ok: #8fcf98; --ok-bg: #1e2e20; --bad: #f0a090; --bad-bg: #36201c;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #1b1a17; --fg: #e8e5da; --muted: #a39f92; --rule: #3a382f;
+  --accent: #e0806f; --link: #f0a090; --code-bg: #25241f; --callout-bg: #26241d;
+  --warn-bg: #2e241b; --ok: #8fcf98; --ok-bg: #1e2e20; --bad: #f0a090; --bad-bg: #36201c;
+}
+
+* { box-sizing: border-box; }
+html { font-size: 17px; -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--fg);
+  font-family: var(--serif); line-height: 1.55; font-feature-settings: "onum", "kern";
+}
+main, article { max-width: 58rem; margin: 0 auto; padding: 3rem 1rem 5rem; }
+article > *, main > * { max-width: var(--measure); }
+article > pre, article > table, article > .wide { max-width: 100%; }
+
+h1 { font-weight: 400; font-size: 2.2rem; line-height: 1.15; margin: 0 0 .4rem; }
+h2 { font-weight: 500; font-size: 1.45rem; letter-spacing: -.005em; margin: 2.6rem 0 .6rem; }
+h3 { font-weight: 600; font-size: 1.05rem; margin: 1.8rem 0 .4rem; }
+p, li { font-size: 1rem; }
+.subtitle { font-style: italic; color: var(--muted); font-size: 1.2rem; margin: 0 0 1rem; }
+.meta { color: var(--muted); font-size: .85rem; letter-spacing: .03em; text-transform: uppercase; }
+a { color: var(--link); text-decoration-thickness: 1px; text-underline-offset: 2px; }
+a:hover { color: var(--accent); }
+hr { border: 0; border-top: 1px solid var(--rule); margin: 2.5rem 0; }
+nav.crumbs { font-size: .9rem; color: var(--muted); margin-bottom: 2rem; }
+nav.crumbs a { margin-right: .8rem; }
+
+/* Sidenotes: en pantallas anchas flotan en el margen, en móvil van en línea */
+.sidenote, .marginnote {
+  display: block; font-size: .82rem; line-height: 1.4; color: var(--muted);
+  border-left: 2px solid var(--rule); padding-left: .6rem; margin: .4rem 0 1rem;
+}
+@media (min-width: 62rem) {
+  .sidenote, .marginnote {
+    float: right; clear: right; width: 16rem; margin: .2rem -18.5rem 1rem 0;
+    border-left: 0; padding-left: 0;
+  }
+  p:has(> .sidenote), li:has(> .sidenote) { position: relative; }
+}
+
+/* Código */
+code { font-family: var(--mono); font-size: .85em; background: var(--code-bg); padding: .08em .3em; border-radius: 3px; }
+pre {
+  font-family: var(--mono); font-size: .82rem; line-height: 1.5; background: var(--code-bg);
+  padding: 1rem 1.1rem; border-radius: 4px; overflow-x: auto; border: 1px solid var(--rule);
+}
+pre code { background: none; padding: 0; font-size: inherit; }
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+.copy-btn { float: right; font: .75rem var(--mono); color: var(--muted); background: none; border: 1px solid var(--rule); border-radius: 3px; cursor: pointer; padding: .1rem .5rem; }
+
+/* Bloques */
+.callout { background: var(--callout-bg); padding: .9rem 1.1rem; border-radius: 4px; margin: 1.4rem 0; }
+.callout.warn { background: var(--warn-bg); }
+.callout > :first-child { margin-top: 0; } .callout > :last-child { margin-bottom: 0; }
+.win { border: 1px solid var(--accent); border-radius: 4px; padding: .8rem 1.1rem; margin: 1.2rem 0; }
+.win strong:first-child { color: var(--accent); }
+
+table { border-collapse: collapse; width: 100%; margin: 1.2rem 0; font-size: .92rem; }
+th, td { text-align: left; padding: .45rem .6rem; border-bottom: 1px solid var(--rule); vertical-align: top; }
+th { font-weight: 600; border-bottom: 2px solid var(--fg); }
+
+.roadmap { list-style: none; padding: 0; counter-reset: rm; }
+.roadmap li { counter-increment: rm; padding: .35rem 0 .35rem 2.2rem; position: relative; border-bottom: 1px dotted var(--rule); }
+.roadmap li::before { content: counter(rm); position: absolute; left: 0; width: 1.5rem; text-align: center; color: var(--muted); font-style: italic; }
+.roadmap li.now { font-weight: 600; }
+.roadmap li.now::before { color: var(--accent); }
+
+/* Diagrama de flujo simple en texto */
+.flow { font-family: var(--mono); font-size: .85rem; text-align: center; padding: 1rem; border: 1px dashed var(--rule); border-radius: 4px; }
+
+/* Ciclo de vida / secuencia numerada (lección 2+)
+   <ol class="lifecycle"><li><span class="tag">arranque</span> Texto <span class="where">archivo.py:12</span></li>…</ol>
+   Los círculos numerados quedan unidos por una línea fina de 1px. */
+.lifecycle { list-style: none; padding: 0; margin: 1.4rem 0; counter-reset: lc; }
+.lifecycle > li { counter-increment: lc; position: relative; padding: 0 0 1.1rem 2.7rem; }
+.lifecycle > li::before {
+  content: counter(lc); position: absolute; left: 0; top: 0; width: 1.8rem; height: 1.8rem;
+  border-radius: 50%; border: 1px solid var(--rule); background: var(--bg); color: var(--muted);
+  text-align: center; line-height: 1.7rem; font-style: italic; z-index: 1;
+}
+.lifecycle > li::after { content: ""; position: absolute; left: .9rem; top: 1.8rem; bottom: 0; width: 1px; background: var(--rule); }
+.lifecycle > li:last-child::after { display: none; }
+.lifecycle > li.key::before { border-color: var(--accent); color: var(--accent); }
+.lifecycle > li.missing { color: var(--muted); }
+.lifecycle > li.missing::before { border-style: dashed; }
+.lifecycle .where { display: block; font-family: var(--mono); font-size: .75rem; color: var(--muted); margin-top: .15rem; }
+.lifecycle .tag { margin: 0 .4rem 0 0; }
+
+/* Checklist de revisión (marcadores vacíos para tildar a mano o impreso) */
+.checklist { list-style: none; padding: 0; }
+.checklist > li { position: relative; padding: .35rem 0 .35rem 1.8rem; border-bottom: 1px dotted var(--rule); }
+.checklist > li::before { content: ""; position: absolute; left: .1rem; top: .65rem; width: .85rem; height: .85rem; border: 1px solid var(--muted); border-radius: 2px; }
+
+/* Dos columnas para hojas de referencia (se apilan en móvil) */
+.cols-2 { display: grid; grid-template-columns: 1fr; gap: 0 2rem; }
+@media (min-width: 52rem) { .cols-2 { grid-template-columns: 1fr 1fr; } }
+.cols-2 > div > :first-child { margin-top: 0; }
+
+/* Glosario */
+dl.glossary dt { font-weight: 600; margin-top: 1.2rem; }
+dl.glossary dt code { font-weight: 400; margin-left: .4rem; }
+dl.glossary dd { margin: .2rem 0 0 0; }
+dl.glossary .avoid { color: var(--muted); font-size: .88rem; font-style: italic; }
+.tag { font-size: .7rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); border: 1px solid var(--rule); border-radius: 3px; padding: 0 .3rem; margin-left: .4rem; vertical-align: middle; }
+
+/* Quiz (componente de assets/quiz.js) */
+.quiz { margin: 1.5rem 0; }
+.quiz-q { border-top: 1px solid var(--rule); padding: 1.1rem 0; }
+.quiz-q .quiz-prompt { margin: 0 0 .6rem; }
+.quiz-q .quiz-prompt::before { content: attr(data-n) ". "; color: var(--muted); font-style: italic; }
+.quiz-options { list-style: none; padding: 0; margin: 0; display: grid; gap: .4rem; }
+.quiz-option {
+  width: 100%; text-align: left; font: inherit; font-size: .95rem; color: var(--fg);
+  background: transparent; border: 1px solid var(--rule); border-radius: 4px; padding: .5rem .8rem; cursor: pointer;
+}
+.quiz-option:hover:not(:disabled) { border-color: var(--fg); }
+.quiz-option:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.quiz-option.correct { background: var(--ok-bg); border-color: var(--ok); color: var(--fg); }
+.quiz-option.wrong { background: var(--bad-bg); border-color: var(--bad); }
+.quiz-option:disabled { cursor: default; }
+.quiz-feedback { margin-top: .7rem; font-size: .92rem; }
+.quiz-feedback .verdict { font-weight: 600; }
+.quiz-feedback .verdict.ok { color: var(--ok); }
+.quiz-feedback .verdict.no { color: var(--bad); }
+.quiz-score { font-style: italic; color: var(--muted); border-top: 1px solid var(--rule); padding-top: .8rem; }
+.quiz-retry { font: inherit; font-size: .85rem; background: none; border: 1px solid var(--rule); border-radius: 3px; color: var(--link); cursor: pointer; margin-left: .6rem; }
+
+footer { margin-top: 3rem; font-size: .85rem; color: var(--muted); }
+
+@media print {
+  :root { --bg: #fff; --fg: #000; --code-bg: #f3f3f3; }
+  body { font-size: 11pt; }
+  main, article { padding: 0; max-width: none; }
+  .sidenote, .marginnote { float: none; width: auto; margin: .3rem 0; border-left: 2px solid #ccc; padding-left: .5rem; }
+  a { color: var(--fg); } a[href^="http"]::after { content: " (" attr(href) ")"; font-size: .75em; color: #555; }
+  .copy-btn, .quiz-retry, nav.crumbs { display: none; }
+  pre, .callout, table, .quiz-q, .lifecycle > li { break-inside: avoid; }
+  /* Hoja de una página: <article class="compact"> */
+  .compact { font-size: 9pt; line-height: 1.35; }
+  .compact h1 { font-size: 16pt; } .compact h2 { font-size: 11pt; margin: .8rem 0 .3rem; }
+  .compact pre { font-size: 7.5pt; padding: .4rem .6rem; margin: .3rem 0; }
+  .compact table { font-size: 8pt; margin: .4rem 0; } .compact th, .compact td { padding: .15rem .3rem; }
+  .compact .lifecycle > li { padding-bottom: .3rem; }
+  .compact .cols-2 { grid-template-columns: 1fr 1fr; gap: 0 1.2rem; }
+  .compact a[href^="http"]::after { content: none; }
+}

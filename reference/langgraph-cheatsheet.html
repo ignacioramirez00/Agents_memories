@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cheatsheet LangGraph</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<article>
+<nav class="crumbs"><a href="../lessons/0001-anatomia-de-un-grafo.html">Lección 1</a><a href="glossary.html">Glosario</a></nav>
+<p class="meta">Referencia · verificado con langgraph 1.2.22</p>
+<h1>Cheatsheet: StateGraph</h1>
+<p class="subtitle">La sintaxis mínima para construir e invocar un grafo.</p>
+
+<h2>1. Estado</h2>
+<pre><code><span class="k">import</span> operator
+<span class="k">from</span> typing <span class="k">import</span> Annotated
+<span class="k">from</span> typing_extensions <span class="k">import</span> TypedDict
+<span class="k">from</span> langchain_core.messages <span class="k">import</span> AnyMessage
+<span class="k">from</span> langgraph.graph.message <span class="k">import</span> add_messages
+
+<span class="k">class</span> State(TypedDict):
+    ticker: str                                        <span class="c"># sin reducer: se sobrescribe</span>
+    noticias: Annotated[list[str], operator.add]       <span class="c"># concatena listas</span>
+    messages: Annotated[list[AnyMessage], add_messages] <span class="c"># agrega; mismo id = reemplaza</span></code></pre>
+<p><a href="https://docs.langchain.com/oss/python/langgraph/graph-api#reducers">Docs: reducers</a></p>
+
+<h2>2. Nodos = funciones que devuelven actualizaciones parciales</h2>
+<pre><code><span class="k">def</span> analizar(state: State) -&gt; dict:
+    <span class="k">return</span> {<span class="c">"senal"</span>: <span class="c">"alcista"</span>}   <span class="c"># solo las claves que cambian</span></code></pre>
+
+<h2>3. Construir, conectar, compilar</h2>
+<pre><code><span class="k">from</span> langgraph.graph <span class="k">import</span> StateGraph, START, END
+
+builder = StateGraph(State)
+builder.add_node(<span class="c">"buscar_noticias"</span>, buscar_noticias)
+builder.add_node(<span class="c">"analizar"</span>, analizar)
+builder.add_edge(START, <span class="c">"buscar_noticias"</span>)
+builder.add_edge(<span class="c">"buscar_noticias"</span>, <span class="c">"analizar"</span>)
+builder.add_edge(<span class="c">"analizar"</span>, END)
+graph = builder.compile()        <span class="c"># obligatorio antes de invoke/stream</span></code></pre>
+<p><a href="https://docs.langchain.com/oss/python/langgraph/graph-api#compiling-your-graph">Docs: compilar</a> · <a href="https://docs.langchain.com/oss/python/langgraph/graph-api#start-node"><code>START</code></a> · <a href="https://docs.langchain.com/oss/python/langgraph/graph-api#end-node"><code>END</code></a></p>
+
+<h2>4. Invocar</h2>
+<pre><code>final = graph.invoke({<span class="c">"ticker"</span>: <span class="c">"AAPL"</span>, <span class="c">"noticias"</span>: []})   <span class="c"># devuelve el estado final (dict)</span>
+<span class="k">for</span> chunk <span class="k">in</span> graph.stream({<span class="c">"ticker"</span>: <span class="c">"AAPL"</span>}):            <span class="c"># una actualización por nodo</span>
+    print(chunk)</code></pre>
+
+<h2>Reglas de fusión del estado</h2>
+<table>
+<tr><th>Declaración</th><th>Estado previo</th><th>Nodo devuelve</th><th>Resultado</th></tr>
+<tr><td><code>x: list[str]</code></td><td><code>["A"]</code></td><td><code>{"x": ["B"]}</code></td><td><code>["B"]</code></td></tr>
+<tr><td><code>x: Annotated[list, operator.add]</code></td><td><code>["A"]</code></td><td><code>{"x": ["B"]}</code></td><td><code>["A", "B"]</code></td></tr>
+<tr><td><code>m: Annotated[list, add_messages]</code></td><td><code>[msg id=1 "v1"]</code></td><td><code>[msg id=1 "v2"]</code></td><td><code>[msg id=1 "v2"]</code></td></tr>
+<tr><td>cualquier clave</td><td><code>"AAPL"</code></td><td>(clave ausente)</td><td><code>"AAPL"</code> (intacta)</td></tr>
+</table>
+
+<h2>Próximamente: memoria</h2>
+<pre><code><span class="k">from</span> langgraph.checkpoint.memory <span class="k">import</span> InMemorySaver   <span class="c"># en tu repo: PostgresSaver</span>
+<span class="k">from</span> langgraph.store.memory <span class="k">import</span> InMemoryStore       <span class="c"># en tu repo: PostgresStore</span>
+graph = builder.compile(checkpointer=InMemorySaver(), store=InMemoryStore())
+graph.invoke(entrada, {<span class="c">"configurable"</span>: {<span class="c">"thread_id"</span>: <span class="c">"tesis-aapl"</span>}})</code></pre>
+<p><a href="https://docs.langchain.com/oss/python/langgraph/persistence">Docs: persistence</a></p>
+</article>
+</body>
+</html>

@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arranque y pool</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<article>
+<nav class="crumbs"><a href="0001-anatomia-de-un-grafo.html">← Lección 1</a><a href="../reference/glossary.html">Glosario</a><a href="../reference/arranque-postgres.html">Hoja: arranque con Postgres</a></nav>
+<p class="meta">Lección 2 · ~10 minutos</p>
+<h1>Cómo arranca tu agente</h1>
+<p class="subtitle">De <code>.env</code> al pool, las migraciones, el grafo compilado y el cierre: tu propio <code>main.py</code>, paso a paso.</p>
+
+<div class="win"><strong>Tu victoria de hoy:</strong> poder trazar el arranque de <em>tu</em> proyecto línea por línea, explicar qué hace cada una de las 6 tablas que ves en <code>investment_db</code>, y saber qué revisar en el pool antes de llevar el agente a Streamlit o FastAPI.</div>
+
+<p>Todo lo que sigue sale de tu código (<code>main.py</code>, <code>src/config.py</code>, <code>src/memory.py</code>, <code>src/graph/builder.py</code>) y del código instalado en tu <code>.venv</code>: langgraph-checkpoint-postgres 3.2.1, psycopg 3.3.9, psycopg-pool 3.3.3.<span class="sidenote">Cuando cito «fuente», es el código de la librería en <a href="https://github.com/langchain-ai/langgraph/tree/main/libs/checkpoint-postgres">langchain-ai/langgraph</a>, que es lo que realmente se ejecuta. Las docs a veces resumen de más.</span></p>
+
+<h2>La secuencia de arranque</h2>
+<p>Ejecutás <code>uv run python main.py</code>. Esto es lo que pasa, en orden:</p>
+
+<ol class="lifecycle">
+  <li><span class="tag">import</span> <strong>Configuración.</strong> <code>main.py</code> importa <code>src.memory</code>, que importa <code>src.config</code>: <code>load_dotenv(ROOT_DIR / ".env")</code> carga el archivo y <code>Settings</code> lee <code>DATABASE_URL</code> y <code>OPENAI_API_KEY</code> con <code>os.getenv</code>. Ojo: se leen <em>al importar</em>, una sola vez.
+    <span class="where">main.py:4 → src/config.py:6, 10-14</span></li>
+  <li><span class="tag">import</span> <strong>Objetos, sin conexión todavía.</strong> Se crea <code>ConnectionPool(..., open=False)</code> y, encima, <code>PostgresSaver(pool)</code> y <code>PostgresStore(pool)</code>. Con <code>open=False</code> no se abre ninguna conexión: son solo objetos en memoria.
+    <span class="where">src/memory.py:16-24</span></li>
+  <li class="key"><span class="tag">arranque</span> <strong>Abrir el pool.</strong> <code>with lifespan():</code> llama a <code>init_storage()</code>, que hace <code>pool.open(wait=True, timeout=5.0)</code>: arranca los workers del pool y espera a tener <code>min_size</code> conexiones listas (por defecto 4) o falla con <code>PoolTimeout</code> (<a href="https://www.psycopg.org/psycopg3/docs/advanced/pool.html#pool-startup-check">docs psycopg</a>).
+    <span class="where">main.py:18 → src/memory.py:62 → 30</span></li>
+  <li class="key"><span class="tag">arranque</span> <strong>Migraciones.</strong> <code>checkpointer.setup()</code> y <code>store.setup()</code> crean las tablas si no existen y aplican solo las migraciones que faltan. Acá nacen las 6 tablas de tu captura. Es idempotente: la segunda vez no hace casi nada.
+    <span class="where">src/memory.py:31-32</span></li>
+  <li><span class="tag">arranque</span> <strong>Compilar el grafo.</strong> <code>build_research_graph()</code> llama a <code>builder.compile(checkpointer=checkpointer, store=store)</code>. No toca la base: solo deja enchufados el checkpointer y el store.
+    <span class="where">main.py:19 → src/graph/builder.py:23</span></li>
+  <li class="missing"><span class="tag">falta</span> <strong>Invocar con un <code>thread_id</code>.</strong> <code>main.py</code> arma <code>config = {"configurable": {"thread_id": "investigacion-apple-001"}}</code> pero nunca llama a <code>graph.invoke(...)</code>. Es <em>el único paso que escribe filas</em> en checkpoints. Por eso tus tablas pesan 24K: están vacías (solo estructura e índices).
+    <span class="where">main.py:22-26</span></li>
+  <li><span class="tag">cierre</span> <strong>Liberar.</strong> Al salir del <code>with</code>, aunque haya excepción, el <code>finally</code> llama a <code>close_storage()</code> → <code>pool.close()</code>.
+    <span class="where">src/memory.py:70-72 → 46</span></li>
+</ol>
+
+<h2>Las 6 tablas de <code>investment_db</code></h2>
+<p>Las crean las listas <code>MIGRATIONS</code> de la librería (fuente: <a href="https://github.com/langchain-ai/langgraph/blob/main/libs/checkpoint-postgres/langgraph/checkpoint/postgres/base.py">checkpoint/postgres/base.py</a> y <a href="https://github.com/langchain-ai/langgraph/blob/main/libs/checkpoint-postgres/langgraph/store/postgres/base.py">store/postgres/base.py</a>).</p>
+
+<table>
+<tr><th>Tabla</th><th>Qué guarda</th><th>Cuándo se escribe</th></tr>
+<tr><td><code>checkpoint_migrations</code></td><td>Una columna <code>v</code>: los números de migración ya aplicados (0 a 9).</td><td>En <code>checkpointer.setup()</code>.</td></tr>
+<tr><td><code>checkpoints</code></td><td>Una fila por checkpoint: <code>thread_id</code>, <code>checkpoint_id</code>, <code>parent_checkpoint_id</code>, el checkpoint en JSONB y la metadata. Los valores primitivos (<code>str</code>, <code>int</code>, <code>None</code>...) van ahí mismo, inline.</td><td>En cada paso del grafo (<code>put</code>).</td></tr>
+<tr><td><code>checkpoint_blobs</code></td><td>Los valores pesados de cada canal serializados en binario (tu lista <code>messages</code>, los dicts <code>financial_data</code>...), con clave <code>(thread_id, channel, version)</code>.</td><td>Solo cuando cambia la versión de ese canal: lo que no cambió no se duplica.</td></tr>
+<tr><td><code>checkpoint_writes</code></td><td>Escrituras pendientes: lo que devolvió cada nodo (<code>task_id</code>, <code>channel</code>, valor) antes de cerrar el paso.</td><td>Al terminar cada nodo (<code>put_writes</code>). Permite reanudar un paso fallido sin repetir los nodos que ya terminaron.</td></tr>
+<tr><td><code>store_migrations</code></td><td>Migraciones del Store aplicadas (0 a 3).</td><td>En <code>store.setup()</code>.</td></tr>
+<tr><td><code>store</code></td><td>Memoria a largo plazo: <code>prefix</code> (el namespace unido con puntos, p. ej. <code>usuarios.u42.criterios</code>), <code>key</code>, <code>value</code> JSONB, fechas y TTL.</td><td>Cuando un nodo hace <code>store.put(...)</code>. Hoy nadie lo hace.</td></tr>
+</table>
+
+<div class="callout">
+<p><strong>¿Y <code>store_vectors</code>?</strong> No aparece porque creaste <code>PostgresStore(pool)</code> <em>sin</em> <code>index=</code>. En la fuente, <code>store.setup()</code> solo corre las migraciones vectoriales (extensión <code>vector</code>, tablas <code>vector_migrations</code> y <code>store_vectors</code>, índice HNSW) <code>if self.index_config</code>. Para búsqueda semántica tendrás que pasar algo como <code>index={"dims": 1536, "embed": ..., "fields": ["tesis"]}</code> y tener pgvector instalado en el servidor. Eso llega en la lección de búsqueda semántica.<span class="sidenote">Guía de búsqueda semántica en el Store: <a href="https://docs.langchain.com/oss/python/langgraph/add-memory#use-semantic-search">docs add-memory</a>. La config Postgres (<code>PostgresIndexConfig</code>, <code>ann_index_config</code>) está en la fuente del store.</span></p>
+</div>
+
+<h2>Conexión suelta vs. <code>ConnectionPool</code></h2>
+<p>Las docs usan <code>PostgresSaver.from_conn_string(DB_URI)</code>: un context manager que abre <em>una</em> <code>Connection</code> y la cierra al salir (<a href="https://docs.langchain.com/oss/python/langgraph/add-memory#add-short-term-memory">docs</a>). Sirve para scripts. Vos usás un <code>ConnectionPool</code> compartido por el checkpointer y el store, que es lo correcto si vas a atender varias requests o usuarios: abrir una conexión es lento, y el pool mantiene entre <code>min_size</code> y <code>max_size</code> abiertas para reutilizarlas (<a href="https://www.psycopg.org/psycopg3/docs/advanced/pool.html#pool-connection-and-sizing">docs psycopg: tamaño del pool</a>).<span class="sidenote">Detalle de la fuente: <code>PostgresSaver</code> y <code>PostgresStore</code> toman un <code>threading.Lock</code> propio en cada operación. Una sola instancia no usa muchas conexiones a la vez; el pool brilla cuando hay varios procesos, hilos o instancias.</span></p>
+
+<p>Las conexiones necesitan kwargs específicos. Tu código tiene dos de tres:</p>
+<pre><code><span class="c"># src/memory.py:11-14</span>
+connection_kwargs = {
+    "autocommit": True,
+    "prepare_threshold": 0,
+}   <span class="c"># falta "row_factory": dict_row</span></code></pre>
+
+<table>
+<tr><th>kwarg</th><th>Qué hace</th><th>Por qué</th></tr>
+<tr><td><code>autocommit=True</code></td><td>Cada sentencia se confirma sola.</td><td>El <a href="https://github.com/langchain-ai/langgraph/blob/main/libs/checkpoint-postgres/README.md#usage">README</a> lo exige para que <code>setup()</code> persista las tablas. Además, las migraciones usan <code>CREATE INDEX CONCURRENTLY</code>, que Postgres no permite dentro de una transacción (<a href="https://www.postgresql.org/docs/current/sql-createindex.html">docs Postgres</a>).</td></tr>
+<tr><td><code>row_factory=dict_row</code></td><td>Las filas llegan como dict.</td><td>La librería lee <code>row["v"]</code>; con tuplas daría <code>TypeError</code> (<a href="https://github.com/langchain-ai/langgraph/blob/main/libs/checkpoint-postgres/README.md#usage">README</a>). En la versión 3.2.1 tu código funciona igual porque cada cursor interno pasa <code>row_factory=dict_row</code>, pero conviene agregarlo: es lo que hace <code>from_conn_string</code>.</td></tr>
+<tr><td><code>prepare_threshold=0</code></td><td>Prepara cada sentencia en el servidor <em>desde la primera</em> ejecución.</td><td>Es lo que usa la librería. <strong>No</strong> desactiva los prepared statements: eso es <code>None</code> (<a href="https://www.psycopg.org/psycopg3/docs/advanced/prepare.html">docs psycopg</a>). Si un día pasás por PgBouncer en modo transacción (p. ej. el pooler de un Postgres gestionado), usá <code>None</code> (<a href="https://www.psycopg.org/psycopg3/docs/advanced/prepare.html#using-prepared-statements-with-pgbouncer">detalle</a>).</td></tr>
+</table>
+
+<h3>Sync o async</h3>
+<p>Tu <code>async_lifespan</code> (<code>src/memory.py:75-95</code>) está pensado para FastAPI, pero reutiliza el pool y el saver <em>síncronos</em>. Si un endpoint hace <code>await graph.ainvoke(...)</code>, el <code>PostgresSaver</code> síncrono no implementa <code>aget_tuple</code> y lanza <code>NotImplementedError</code> (lo hereda de <code>BaseCheckpointSaver</code>). Para FastAPI: <code>AsyncConnectionPool</code> + <code>AsyncPostgresSaver</code> (<code>langgraph.checkpoint.postgres.aio</code>) + <code>AsyncPostgresStore</code>, con <code>await pool.open()</code> antes del <code>yield</code> y <code>await pool.close()</code> después, como en el <a href="https://www.psycopg.org/psycopg3/docs/advanced/pool.html#other-ways-to-create-a-pool">ejemplo de FastAPI de psycopg</a>.</p>
+
+<h2>Observaciones sobre tu código</h2>
+<p>No toqué nada; son cosas para decidir vos.</p>
+<ol>
+  <li><strong>Un pool cerrado no se reabre.</strong> El pool se crea una vez al importar (<code>src/memory.py:16</code>) y <code>close_storage()</code> lo cierra. psycopg-pool lo dice en <code>open()</code>: «you cannot currently re-open a closed pool» (<a href="https://www.psycopg.org/psycopg3/docs/api/pool.html">API</a>). Streamlit vuelve a ejecutar tu script en cada interacción, pero los módulos importados quedan en caché: el segundo <code>with lifespan()</code> falla. Para Streamlit, el patrón es crear el recurso una vez con <a href="https://docs.streamlit.io/develop/api-reference/caching-and-state/st.cache_resource"><code>st.cache_resource</code></a>.</li>
+  <li><strong>El error de arranque se traga.</strong> <code>init_storage()</code> captura todo y devuelve <code>False</code>, y <code>lifespan()</code> ignora ese valor (<code>src/memory.py:35-39, 62</code>). Con Postgres caído, la app «arranca» y explota recién en el primer <code>invoke</code>, lejos de la causa. Mejor fallar rápido (<em>fail fast</em>).</li>
+  <li><strong>Async con piezas sync</strong> (ver arriba): <code>src/memory.py:84</code>. Además, <code>pool.open(wait=True)</code> y <code>setup()</code> bloquean el event loop.</li>
+  <li><strong>Falta <code>row_factory=dict_row</code></strong> (<code>src/memory.py:11-14</code>): hoy no rompe, pero si usás <code>pool.connection()</code> en tu propio código, vas a recibir tuplas.</li>
+  <li><strong>Fallback silencioso de credenciales.</strong> Si falta <code>.env</code>, <code>DATABASE_URL</code> cae a <code>postgres:postgres@localhost</code> y <code>OPENAI_API_KEY</code> a <code>""</code> (<code>src/config.py:10-14</code>): un error de configuración se ve como un error de conexión.</li>
+  <li><strong>El grafo nunca se invoca</strong> (<code>main.py:22-26</code>), y el <code>thread_id</code> está fijo en el código.</li>
+</ol>
+<p><em>Bien hecho:</em><code>open=False</code> explícito (psycopg avisa que el default <code>True</code> puede cambiar), cierre en <code>finally</code>, un solo pool compartido, y <code>.env</code> está en <code>.gitignore</code>.</p>
+
+<h2>Cuestiones a tener en cuenta</h2>
+<ul class="checklist">
+  <li><strong><code>setup()</code></strong>: idempotente, así que correrlo al arrancar es aceptable; las docs recomiendan migrar «como paso de despliegue dedicado, o al arrancar el servidor» (<a href="https://docs.langchain.com/oss/python/langgraph/add-memory#database-management">docs</a>).</li>
+  <li><strong>Tamaño del pool</strong>: tenés <code>min_size=4</code> (default) y <code>max_size=20</code>. Multiplicá <code>max_size</code> por la cantidad de procesos (workers de uvicorn, réplicas) y compará con <code>max_connections</code> de Postgres (100 por defecto). psycopg: «probably not as large as you imagine»; medí con <code>pool.get_stats()</code> (<a href="https://www.psycopg.org/psycopg3/docs/advanced/pool.html#what-s-the-right-size-for-the-pool">docs</a>).</li>
+  <li><strong>Conexiones muertas</strong>: el pool no revisa sus conexiones; si reiniciás Postgres, pasá <code>check=ConnectionPool.check_connection</code> (<a href="https://www.psycopg.org/psycopg3/docs/advanced/pool.html#connection-quality">docs</a>).</li>
+  <li><strong>Cerrar el pool</strong> siempre en el lifespan (ya lo hacés) y <em>una sola vez por proceso</em>.</li>
+  <li><strong>Diseño de <code>thread_id</code></strong>: un thread = una investigación. Algo como <code>f"{user_id}:{ticker}:{fecha}"</code> te deja retomar la tesis de AAPL sin mezclarla con la de MSFT.</li>
+  <li><strong>Crecimiento</strong>: cada paso agrega un checkpoint. Limpiá con <code>checkpointer.delete_thread(id)</code> o <code>checkpointer.prune([ids], strategy="keep_latest")</code>, ambos en la fuente 3.2.1 (<a href="https://docs.langchain.com/oss/python/langgraph/persistence#checkpoints-growing-unboundedly">docs: checkpoints que crecen</a>).</li>
+  <li><strong>Namespaces del Store</strong>: tuplas como <code>("usuarios", user_id, "criterios")</code>; se guardan unidas con puntos en <code>prefix</code>.</li>
+  <li><strong>Secretos</strong>: <code>.env</code> está en <code>.gitignore</code>. Nunca lo subas ni lo imprimas en logs.</li>
+  <li><strong>Sin índice vectorial</strong>: falta <code>index=</code> en <code>PostgresStore</code>, así que no hay búsqueda semántica todavía.</li>
+</ul>
+
+<h2>Práctica: recuperá de memoria</h2>
+<p>Respondé sin volver a mirar arriba. La última pregunta repasa la lección 1.</p>
+
+<div class="quiz">
+  <div class="quiz-q" data-correct="2" data-explain="Los valores no primitivos (como la lista de mensajes) se serializan en <code>checkpoint_blobs</code>, con clave por canal y versión. En <code>checkpoints</code> solo quedan inline los primitivos (<code>str</code>, <code>int</code>, <code>None</code>…), y <code>checkpoint_writes</code> guarda las escrituras pendientes de cada nodo.">
+    <p class="quiz-prompt">Después de un <code>invoke</code>, ¿dónde queda serializada la lista <code>messages</code> de <code>ResearchState</code>?</p>
+    <ol class="quiz-options">
+      <li>checkpoints, en columna JSONB</li>
+      <li>checkpoint_writes, escritura pendiente final</li>
+      <li>checkpoint_blobs, por canal versionado</li>
+      <li>store, bajo namespace propio</li>
+    </ol>
+  </div>
+
+  <div class="quiz-q" data-correct="1" data-explain="<code>store.setup()</code> solo corre las migraciones vectoriales (pgvector, <code>vector_migrations</code>, <code>store_vectors</code>) si el store tiene <code>index_config</code>. Tu <code>PostgresStore(pool)</code> no lo tiene.">
+    <p class="quiz-prompt">¿Por qué tu base no tiene la tabla <code>store_vectors</code>?</p>
+    <ol class="quiz-options">
+      <li>Falta ejecutar checkpointer.setup() otra vez</li>
+      <li>El Store no tiene index</li>
+      <li>pgvector crea la tabla luego</li>
+      <li>Aparece tras el primer put</li>
+    </ol>
+  </div>
+
+  <div class="quiz-q" data-correct="3" data-explain="psycopg-pool no permite reabrir un pool cerrado (<code>PoolClosed</code>). Como <code>init_storage()</code> captura la excepción y <code>lifespan()</code> no mira el resultado, el error se ve recién al usar la base.">
+    <p class="quiz-prompt">Streamlit re-ejecuta tu script y entra por segunda vez a <code>with lifespan()</code> en el mismo proceso. ¿Qué pasa?</p>
+    <ol class="quiz-options">
+      <li>Se reabre el mismo pool normalmente</li>
+      <li>Se crea un pool nuevo automáticamente</li>
+      <li>setup() recrea las tablas desde cero</li>
+      <li>Falla al reabrir; error aparece después</li>
+    </ol>
+  </div>
+
+  <div class="quiz-q" data-correct="0" data-explain="psycopg prepara una consulta cuando ya se ejecutó <code>prepare_threshold</code> veces; con 0, desde la primera. Para desactivar los prepared statements (p. ej. detrás de PgBouncer en modo transacción) el valor es <code>None</code>.">
+    <p class="quiz-prompt">¿Qué significa <code>prepare_threshold=0</code> en tus <code>connection_kwargs</code>?</p>
+    <ol class="quiz-options">
+      <li>Prepara cada sentencia desde el inicio</li>
+      <li>Desactiva por completo las sentencias preparadas</li>
+      <li>Prepara tras cinco ejecuciones repetidas iguales</li>
+      <li>Solo aplica a conexiones sin pool</li>
+    </ol>
+  </div>
+
+  <div class="quiz-q" data-correct="2" data-explain="Repaso de la lección 1: con el checkpointer, el segundo <code>invoke</code> parte del estado guardado del thread, y <code>add_messages</code> <em>agrega</em> (los mensajes sin ID reciben uno nuevo, así que no reemplazan nada). Humano + IA + humano + IA = 4. Lo verifiqué con tu <code>assistant_node</code> y un <code>InMemorySaver</code>.">
+    <p class="quiz-prompt">Con tu <code>assistant_node</code> y un checkpointer, invocás dos veces el mismo <code>thread_id</code>, cada vez con un <code>HumanMessage</code> nuevo. ¿Cuántos mensajes devuelve el segundo <code>invoke</code>?</p>
+    <ol class="quiz-options">
+      <li>Dos mensajes</li>
+      <li>Tres mensajes</li>
+      <li>Cuatro mensajes</li>
+      <li>Un mensaje</li>
+    </ol>
+  </div>
+</div>
+
+<p><strong>Mini reto (2 min):</strong> con Postgres levantado, agregá temporalmente <code>graph.invoke({"messages": [("user", "¿AAPL?")]}, config)</code> después de <code>main.py:26</code>, ejecutalo y volvé a mirar los tamaños de <code>checkpoints</code>, <code>checkpoint_blobs</code> y <code>checkpoint_writes</code>. ¿Cuál creció y cuál no? (Pista: <code>store</code> no debería cambiar.)</p>
+
+<hr>
+
+<h2>Fuente recomendada</h2>
+<p><a href="https://www.psycopg.org/psycopg3/docs/advanced/pool.html"><strong>psycopg 3 — Connection pools</strong></a>. Es corta y es la fuente primaria del pool que usás: ciclo de vida (<code>open</code>/<code>close</code>), tamaño, chequeo de conexiones y el ejemplo de lifespan con FastAPI. Complementala con el <a href="https://github.com/langchain-ai/langgraph/blob/main/libs/checkpoint-postgres/README.md">README de langgraph-checkpoint-postgres</a> (kwargs y <code>setup()</code>).</p>
+
+<h2>Hacia dónde vamos</h2>
+<ol class="roadmap">
+  <li><a href="0001-anatomia-de-un-grafo.html">Anatomía de un grafo: estado, nodos, aristas, reducers</a></li>
+  <li class="now">Arranque, pool y tablas de Postgres (hoy)</li>
+  <li>Checkpointer y threads: memoria a corto plazo, retomar la tesis de AAPL por <code>thread_id</code></li>
+  <li>Store: memoria a largo plazo, criterios del inversor compartidos entre investigaciones</li>
+  <li>Búsqueda semántica en el Store: <code>index=</code>, pgvector y la tabla <code>store_vectors</code> que hoy te falta</li>
+  <li>Tools y aristas condicionales (ReAct): enrutar entre noticias, fundamentos y técnico</li>
+  <li>El agente de tesis de inversión completo, en tu repo con Postgres</li>
+</ol>
+
+<div class="callout">
+<p><strong>¿Algo no cerró?</strong> Preguntame lo que quieras en Claude Code: soy tu profesor en este workspace. Por ejemplo: «¿cómo reescribo <code>async_lifespan</code> con <code>AsyncConnectionPool</code>?» o «¿qué <code>thread_id</code> uso si un usuario investiga AAPL dos veces?».</p>
+</div>
+
+<footer>Referencias: <a href="../reference/arranque-postgres.html">hoja de arranque con Postgres</a> · <a href="../reference/glossary.html">glosario</a> · <a href="../reference/langgraph-cheatsheet.html">cheatsheet de StateGraph</a>. Verificado contra el código instalado: langgraph 1.2.22, langgraph-checkpoint-postgres 3.2.1, psycopg 3.3.9, psycopg-pool 3.3.3.</footer>
+</article>
+<script src="../assets/quiz.js"></script>
+</body>
+</html>
