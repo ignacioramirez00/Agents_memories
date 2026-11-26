@@ -106,7 +106,7 @@ El flujo general del sistema contempla:
 - **LangChain:** integración con modelos de lenguaje.
 - **OpenAI:** proveedor de modelos de lenguaje.
 - **Pydantic:** validación y estructuración de datos.
-- **Streamlit:** interfaz de usuario.
+- **Backend API (webhooks):** punto de entrada robusto para conectar el agente desde WhatsApp o Telegram (sin interfaz web propia).
 - **PostgreSQL:** persistencia de checkpoints y memoria a largo plazo.
 
 ## Conceptos técnicos a desarrollar

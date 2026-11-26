@@ -1,0 +1,30 @@
+[project]
+name = "ejercicio-memoria"
+version = "0.1.0"
+description = "Asistente de investigación financiera y portafolio con memoria y LangGraph"
+readme = "README.md"
+authors = [
+    { name = "ignacioramirez00", email = "ignacio.unicen@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.165.0",
+    "langchain>=1.5.0",
+    "langchain-openai>=1.8.1",
+    "langgraph>=1.2.22",
+    "langgraph-checkpoint-postgres>=3.2.1",
+    "psycopg[binary,pool]>=3.3.9",
+    "pydantic>=2.14.3",
+    "python-dotenv>=1.2.4",
+    "uvicorn>=0.54.0",
+]
+
+[project.scripts]
+ejercicio-memoria = "ejercicio_memoria:main"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+
+[build-system]
+requires = ["uv_build>=0.12.14,<0.13.0"]
+build-backend = "uv_build"
